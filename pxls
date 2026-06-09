@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pixel art processor</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#1a1a1a;color:#ccc;min-height:100vh;padding:16px}
+h1{font-size:14px;font-weight:500;color:#888;letter-spacing:.08em;text-transform:uppercase;margin-bottom:16px}
+.wrap{display:grid;grid-template-columns:1fr 270px;gap:12px;max-width:1100px}
+.canvases{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.canvas-box{background:#111;border:1px solid #333;border-radius:6px;overflow:hidden;aspect-ratio:1;display:flex;align-items:center;justify-content:center;position:relative}
+.canvas-box canvas{max-width:100%;max-height:100%;image-rendering:pixelated}
+.canvas-label{position:absolute;bottom:6px;left:8px;font-size:11px;color:#555}
+.drop-msg{font-size:13px;color:#555;text-align:center;padding:1rem;pointer-events:none;line-height:1.6}
+.drop-msg svg{display:block;margin:0 auto 10px;opacity:.4}
+.drop-active{border-color:#5a8fff!important;background:#0d1a33!important}
+.controls{display:flex;flex-direction:column;gap:8px}
+.section{background:#222;border:1px solid #333;border-radius:6px;padding:10px 12px}
+.section-title{font-size:10px;font-weight:500;color:#666;text-transform:uppercase;letter-spacing:.08em;margin-bottom:10px}
+.ctrl{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.ctrl:last-child{margin-bottom:0}
+.ctrl label{font-size:12px;color:#888;min-width:96px;flex-shrink:0}
+.ctrl .val{font-size:12px;font-weight:500;min-width:32px;text-align:right;color:#ccc}
+input[type=range]{flex:1;min-width:0;accent-color:#5a8fff;height:4px}
+select{flex:1;font-size:12px;min-width:0;background:#2a2a2a;color:#ccc;border:1px solid #444;border-radius:4px;padding:4px 6px}
+select:focus{outline:none;border-color:#5a8fff}
+.palette-row{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.pal-swatch{width:16px;height:16px;border-radius:2px;border:1px solid #333}
+.actions{display:flex;gap:6px;margin-top:8px}
+button{background:#2a2a2a;color:#ccc;border:1px solid #444;border-radius:5px;padding:7px 14px;font-size:12px;cursor:pointer;font-family:inherit}
+button:hover{background:#333;border-color:#555}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.4;cursor:default}
+button.primary{background:#1a3a8a;color:#a0c0ff;border-color:#2a5adf}
+button.primary:hover{background:#1e44a0}
+.stat{font-size:11px;color:#555;margin-top:6px;min-height:16px}
+.bar{display:flex;gap:6px;margin-bottom:8px}
+.bar button{flex:1}
+</style>
+</head>
+<body>
+<h1>pixel art processor</h1>
+<div class="wrap">
+  <div>
+    <div class="canvases">
+      <div class="canvas-box" id="drop-zone">
+        <div class="drop-msg" id="drop-msg">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l4-4 4 4 4-6 4 6"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>
+          drop image here<br>or click to open
+        </div>
+        <canvas id="src-canvas" style="display:none"></canvas>
+        <span class="canvas-label">original</span>
+        <input type="file" id="file-input" accept="image/*" style="position:absolute;inset:0;opacity:0;cursor:pointer">
+      </div>
+      <div class="canvas-box">
+        <div class="drop-msg" id="out-placeholder">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l4 4H8l4-4z" fill="currentColor" stroke="none"/><rect x="3" y="9" width="18" height="12" rx="2"/><path d="M9 13h6M9 16h4"/></svg>
+          output appears here
+        </div>
+        <canvas id="out-canvas" style="display:none;image-rendering:pixelated"></canvas>
+        <span class="canvas-label">pixelated</span>
+      </div>
+    </div>
+    <div class="bar">
+      <button id="process-btn" class="primary" disabled>process</button>
+      <button id="zoom-btn" disabled>2×</button>
+      <button id="export-btn" disabled>&#8595; export png</button>
+    </div>
+    <div id="stat" class="stat"></div>
+  </div>
+
+  <div class="controls">
+    <div class="section">
+      <div class="section-title">pixel grid</div>
+      <div class="ctrl">
+        <label>block size</label>
+        <input type="range" id="block" min="1" max="24" value="4" step="1" oninput="sv('bv',this.value+'px')">
+        <span class="val" id="bv">4px</span>
+      </div>
+      <div class="ctrl">
+        <label>sample</label>
+        <select id="sample">
+          <option value="avg">average</option>
+          <option value="mode">mode color</option>
+          <option value="center">center pixel</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">denoise</div>
+      <div class="ctrl">
+        <label>median radius</label>
+        <input type="range" id="denoise" min="0" max="4" value="1" step="1" oninput="sv('dnv',this.value)">
+        <span class="val" id="dnv">1</span>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">palette</div>
+      <div class="ctrl">
+        <label>preset</label>
+        <select id="pal-preset" onchange="setPalette(this.value)">
+          <option value="auto">auto (k-means)</option>
+          <option value="pico8">pico-8 (16)</option>
+          <option value="arne16">arne-16</option>
+          <option value="gameboy">game boy (4)</option>
+          <option value="c64">c64 (16)</option>
+          <option value="endesga32">endesga-32</option>
+        </select>
+      </div>
+      <div class="ctrl" id="kmeans-ctrl">
+        <label>colors</label>
+        <input type="range" id="kmeans" min="4" max="32" value="16" step="1" oninput="sv('kv',this.value)">
+        <span class="val" id="kv">16</span>
+      </div>
+      <div class="palette-row" id="pal-preview"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">dither</div>
+      <div class="ctrl">
+        <label>style</label>
+        <select id="dither-style">
+          <option value="none">none</option>
+          <option value="bayer2">bayer 2×2</option>
+          <option value="bayer4" selected>bayer 4×4</option>
+          <option value="fs">floyd–steinberg</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <label>strength</label>
+        <input type="range" id="dither-str" min="0" max="100" value="30" step="1" oninput="sv('dsv',this.value+'%')">
+        <span class="val" id="dsv">30%</span>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">cleanup</div>
+      <div class="ctrl">
+        <label>kill orphans</label>
+        <select id="orphan">
+          <option value="1">on</option>
+          <option value="0">off</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">canvas size</div>
+      <div class="ctrl">
+        <label>max side px</label>
+        <input type="range" id="maxsize" min="64" max="1024" value="512" step="64" oninput="sv('msv',this.value)">
+        <span class="val" id="msv">512</span>
+      </div>
+      <div style="font-size:11px;color:#555;margin-top:4px">larger = slower k-means</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PALETTES={
+  pico8:['#000000','#1D2B53','#7E2553','#008751','#AB5236','#5F574F','#C2C3C7','#FFF1E8','#FF004D','#FFA300','#FFEC27','#00E436','#29ADFF','#83769C','#FF77A8','#FFCCAA'],
+  arne16:['#000000','#493c2b','#be2633','#e06f8b','#9d9d9d','#a46422','#eb8931','#f7e26b','#ffffff','#1b2632','#2f484e','#44891a','#a3ce27','#005784','#31a2f2','#b2dcef'],
+  gameboy:['#0f380f','#306230','#8bac0f','#9bbc0f'],
+  c64:['#000000','#ffffff','#880000','#aaffee','#cc44cc','#00cc55','#0000aa','#eeee77','#dd8855','#664400','#ff7777','#333333','#777777','#aaff66','#0088ff','#bbbbbb'],
+  endesga32:['#be4a2f','#d77643','#ead4aa','#e4a672','#b86f50','#733e39','#3e2731','#a22633','#e43b44','#f77622','#feae34','#fee761','#63c74d','#3e8948','#265c42','#193c3e','#124e89','#0099db','#2ce8f5','#ffffff','#c0cbdc','#8b9bb4','#5a6988','#3a4466','#262b44','#181425','#ff0044','#68386c','#b55088','#f6757a','#e8b796','#c28569']
+};
+
+let srcImg=null,customPalette=null,zoom2=false,loadedW=0,loadedH=0,origImage=null;
+
+function sv(id,v){document.getElementById(id).textContent=v}
+
+function hexToRgb(h){return[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]}
+function rgbToHex(r,g,b){return'#'+[r,g,b].map(x=>x.toString(16).padStart(2,'0')).join('')}
+
+function setPalette(name){
+  const kc=document.getElementById('kmeans-ctrl');
+  if(name==='auto'){kc.style.display='flex';customPalette=null;}
+  else{kc.style.display='none';customPalette=PALETTES[name].map(hexToRgb);}
+  renderPalPreview(name==='auto'?null:PALETTES[name]);
+}
+function renderPalPreview(colors){
+  const el=document.getElementById('pal-preview');
+  if(!colors){el.innerHTML='';return;}
+  el.innerHTML=colors.map(c=>`<div class="pal-swatch" style="background:${c}" title="${c}"></div>`).join('');
+}
+setPalette('auto');
+
+function medianFilter(data,w,h,r){
+  if(r===0)return data;
+  const out=new Uint8ClampedArray(data.length);
+  const rs=[],gs=[],bs=[];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    rs.length=0;gs.length=0;bs.length=0;
+    for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+      const nx=Math.min(Math.max(x+dx,0),w-1),ny=Math.min(Math.max(y+dy,0),h-1);
+      const i=(ny*w+nx)*4;rs.push(data[i]);gs.push(data[i+1]);bs.push(data[i+2]);
+    }
+    rs.sort((a,b)=>a-b);gs.sort((a,b)=>a-b);bs.sort((a,b)=>a-b);
+    const m=Math.floor(rs.length/2),idx=(y*w+x)*4;
+    out[idx]=rs[m];out[idx+1]=gs[m];out[idx+2]=bs[m];out[idx+3]=data[idx+3];
+  }
+  return out;
+}
+
+function pixelGrid(data,w,h,block,sample){
+  const out=new Uint8ClampedArray(data.length);
+  for(let by=0;by<h;by+=block)for(let bx=0;bx<w;bx+=block){
+    let r=0,g=0,b=0,cnt=0;
+    const bw=Math.min(block,w-bx),bh=Math.min(block,h-by);
+    if(sample==='center'){
+      const cx=bx+Math.floor(bw/2),cy=by+Math.floor(bh/2),i=(cy*w+cx)*4;
+      r=data[i];g=data[i+1];b=data[i+2];
+    } else if(sample==='mode'){
+      const map={};let best=0,br=0,bg=0,bb=0;
+      for(let dy=0;dy<bh;dy++)for(let dx=0;dx<bw;dx++){
+        const i=((by+dy)*w+(bx+dx))*4;
+        const key=`${data[i]>>3},${data[i+1]>>3},${data[i+2]>>3}`;
+        if(!map[key])map[key]={c:0,r:data[i],g:data[i+1],b:data[i+2]};
+        map[key].c++;
+        if(map[key].c>best){best=map[key].c;br=map[key].r;bg=map[key].g;bb=map[key].b;}
+      }
+      r=br;g=bg;b=bb;
+    } else {
+      for(let dy=0;dy<bh;dy++)for(let dx=0;dx<bw;dx++){
+        const i=((by+dy)*w+(bx+dx))*4;r+=data[i];g+=data[i+1];b+=data[i+2];cnt++;
+      }
+      r=Math.round(r/cnt);g=Math.round(g/cnt);b=Math.round(b/cnt);
+    }
+    for(let dy=0;dy<bh;dy++)for(let dx=0;dx<bw;dx++){
+      const i=((by+dy)*w+(bx+dx))*4;out[i]=r;out[i+1]=g;out[i+2]=b;out[i+3]=255;
+    }
+  }
+  return out;
+}
+
+function colorDist(a,b){return(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2}
+function nearestColor(rgb,palette){
+  let best=Infinity,bi=0;
+  for(let i=0;i<palette.length;i++){const d=colorDist(rgb,palette[i]);if(d<best){best=d;bi=i;}}
+  return bi;
+}
+
+function kMeans(data,w,h,k,iters=10){
+  const pixels=[];
+  for(let i=0;i<data.length;i+=4)pixels.push([data[i],data[i+1],data[i+2]]);
+  const step=Math.max(1,Math.floor(pixels.length/k));
+  let centers=Array.from({length:k},(_,i)=>[...pixels[Math.min(i*step,pixels.length-1)]]);
+  for(let iter=0;iter<iters;iter++){
+    const sums=Array.from({length:k},()=>[0,0,0,0]);
+    for(const p of pixels){const c=nearestColor(p,centers);sums[c][0]+=p[0];sums[c][1]+=p[1];sums[c][2]+=p[2];sums[c][3]++;}
+    centers=sums.map((s,i)=>s[3]?[Math.round(s[0]/s[3]),Math.round(s[1]/s[3]),Math.round(s[2]/s[3])]:centers[i]);
+  }
+  return centers;
+}
+
+const BAYER2=[[0,2],[3,1]];
+const BAYER4=[[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]];
+
+function applyPalette(data,w,h,palette,ditherStyle,ditherStr){
+  const str=ditherStr/100;
+  const out=new Uint8ClampedArray(data.length);
+  const buf=new Float32Array(data.length);
+  for(let i=0;i<data.length;i++)buf[i]=data[i];
+
+  if(ditherStyle==='fs'){
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      const op=[buf[i],buf[i+1],buf[i+2]];
+      const ci=nearestColor(op,palette);const nc=palette[ci];
+      out[i]=nc[0];out[i+1]=nc[1];out[i+2]=nc[2];out[i+3]=255;
+      const er=[(op[0]-nc[0])*str,(op[1]-nc[1])*str,(op[2]-nc[2])*str];
+      const spread=[[1,0,7/16],[-1,1,3/16],[0,1,5/16],[1,1,1/16]];
+      for(const [dx,dy,fw] of spread){const nx=x+dx,ny=y+dy;if(nx>=0&&nx<w&&ny<h){const ni=(ny*w+nx)*4;for(let c=0;c<3;c++)buf[ni+c]=Math.max(0,Math.min(255,buf[ni+c]+er[c]*fw));}}
+    }
+  } else {
+    const mat=ditherStyle==='bayer2'?BAYER2:ditherStyle==='bayer4'?BAYER4:null;
+    const msize=mat?mat.length:1;
+    const mmax=ditherStyle==='bayer2'?4:ditherStyle==='bayer4'?16:1;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      let r=buf[i],g=buf[i+1],b=buf[i+2];
+      if(mat){const t=(mat[y%msize][x%msize]/mmax-0.5)*64*str;r=Math.max(0,Math.min(255,r+t));g=Math.max(0,Math.min(255,g+t));b=Math.max(0,Math.min(255,b+t));}
+      const ci=nearestColor([r,g,b],palette);const nc=palette[ci];
+      out[i]=nc[0];out[i+1]=nc[1];out[i+2]=nc[2];out[i+3]=255;
+    }
+  }
+  return out;
+}
+
+function killOrphans(data,w,h,palette){
+  const out=new Uint8ClampedArray(data.length);
+  for(let i=0;i<data.length;i++)out[i]=data[i];
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=(y*w+x)*4;
+    const me=[data[i],data[i+1],data[i+2]];
+    const neighbors=[[x-1,y],[x+1,y],[x,y-1],[x,y+1]];
+    let match=0;
+    for(const [nx,ny] of neighbors){const ni=(ny*w+nx)*4;if(data[ni]===me[0]&&data[ni+1]===me[1]&&data[ni+2]===me[2])match++;}
+    if(match===0){
+      const surround=neighbors.map(([nx,ny])=>{const ni=(ny*w+nx)*4;return[data[ni],data[ni+1],data[ni+2]];});
+      const avg=[Math.round(surround.reduce((s,c)=>s+c[0],0)/4),Math.round(surround.reduce((s,c)=>s+c[1],0)/4),Math.round(surround.reduce((s,c)=>s+c[2],0)/4)];
+      const ci=nearestColor(avg,palette);
+      out[i]=palette[ci][0];out[i+1]=palette[ci][1];out[i+2]=palette[ci][2];
+    }
+  }
+  return out;
+}
+
+function process(){
+  if(!srcImg)return;
+  const block=parseInt(document.getElementById('block').value);
+  const sample=document.getElementById('sample').value;
+  const denoiseR=parseInt(document.getElementById('denoise').value);
+  const palPreset=document.getElementById('pal-preset').value;
+  const kColors=parseInt(document.getElementById('kmeans').value);
+  const ditherStyle=document.getElementById('dither-style').value;
+  const ditherStr=parseInt(document.getElementById('dither-str').value);
+  const doOrphan=document.getElementById('orphan').value==='1';
+
+  const sc=document.getElementById('src-canvas');
+  const w=sc.width,h=sc.height;
+  const ctx=sc.getContext('2d');
+  let d=ctx.getImageData(0,0,w,h).data;
+
+  document.getElementById('stat').textContent='processing…';
+  document.getElementById('process-btn').disabled=true;
+
+  setTimeout(()=>{
+    d=medianFilter(d,w,h,denoiseR);
+    d=pixelGrid(d,w,h,block,sample);
+    const palette=customPalette||kMeans(d,w,h,kColors);
+    if(palPreset==='auto'){renderPalPreview(palette.map(c=>rgbToHex(c[0],c[1],c[2])));}
+    d=applyPalette(d,w,h,palette,ditherStyle,ditherStr);
+    if(doOrphan)d=killOrphans(d,w,h,palette);
+
+    const oc=document.getElementById('out-canvas');
+    oc.width=w;oc.height=h;
+    const octx=oc.getContext('2d');
+    octx.putImageData(new ImageData(d,w,h),0,0);
+    oc.style.display='block';
+    document.getElementById('out-placeholder').style.display='none';
+    document.getElementById('export-btn').disabled=false;
+    document.getElementById('zoom-btn').disabled=false;
+    document.getElementById('process-btn').disabled=false;
+    document.getElementById('stat').textContent=`${w}×${h}px · ${palette.length} colors · block ${block}px`;
+    updateZoom();
+  },20);
+}
+
+function updateZoom(){
+  const oc=document.getElementById('out-canvas');
+  if(zoom2){oc.style.transform='scale(2)';oc.style.transformOrigin='top left';}
+  else{oc.style.transform='';}
+}
+
+function loadImage(file){
+  const reader=new FileReader();
+  reader.onload=e=>{
+    const img=new Image();
+    img.onload=()=>{
+      const MAX=parseInt(document.getElementById('maxsize').value)||512;
+      let w=img.width,h=img.height;
+      if(w>MAX||h>MAX){const s=MAX/Math.max(w,h);w=Math.round(w*s);h=Math.round(h*s);}
+      const sc=document.getElementById('src-canvas');
+      sc.width=w;sc.height=h;
+      sc.getContext('2d').drawImage(img,0,0,w,h);
+      sc.style.display='block';
+      document.getElementById('drop-msg').style.display='none';
+      srcImg=true;
+      document.getElementById('process-btn').disabled=false;
+      document.getElementById('stat').textContent=`loaded: ${img.width}×${img.height}px → ${w}×${h}px`;
+      process();
+    };
+    img.src=e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+document.getElementById('file-input').addEventListener('change',e=>{if(e.target.files[0])loadImage(e.target.files[0]);});
+
+const dz=document.getElementById('drop-zone');
+dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drop-active');});
+dz.addEventListener('dragleave',()=>dz.classList.remove('drop-active'));
+dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('drop-active');if(e.dataTransfer.files[0])loadImage(e.dataTransfer.files[0]);});
+
+document.getElementById('process-btn').addEventListener('click',process);
+
+document.getElementById('export-btn').addEventListener('click',()=>{
+  const oc=document.getElementById('out-canvas');
+  const a=document.createElement('a');
+  a.download='pixelart.png';
+  a.href=oc.toDataURL('image/png');
+  a.click();
+});
+
+document.getElementById('zoom-btn').addEventListener('click',()=>{
+  zoom2=!zoom2;
+  document.getElementById('zoom-btn').textContent=zoom2?'1×':'2×';
+  updateZoom();
+});
+
+document.querySelectorAll('input[type=range],select').forEach(el=>{
+  el.addEventListener('change',()=>{if(srcImg)process();});
+});
+</script>
+</body>
+</html>
